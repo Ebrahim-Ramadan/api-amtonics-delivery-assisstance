@@ -4,3 +4,4 @@
 .env*
 venv
 __pycache__
+seed_db.py
