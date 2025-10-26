@@ -55,25 +55,99 @@ def geocode_df(df, address_col="Address", api_key=None):
                 print(f"⚠️ OSM geocode failed for '{address}': {e}")
             return None, None
 
-    # Process dataframe using the specified address column
+    # Small address normalization helpers
+    def normalize_address(a: str) -> str:
+        if not a:
+            return ""
+        s = str(a).strip()
+        # Remove repeated spaces, unify commas, remove trailing commas
+        s = " ".join(s.split())
+        s = s.replace(" ,", ",").replace(",,", ",")
+        s = s.rstrip(',')
+        # Expand common abbreviations (extend as needed)
+        abbr = {
+            " st ": " street ", " st,": " street,", " rd ": " road ", " ave ": " avenue ",
+            " blvd ": " boulevard ", " dr ": " drive ", " ln ": " lane ", " hwy ": " highway ",
+            " flr ": " floor ", " apt ": " apartment ", " bldg ": " building ", " fl ": " floor ",
+            " ste ": " suite ", " no. ": " number ", " hos ": " house ", " hs ": " house ",
+            " strt ": " street ", " str ": " street ", " b ": " block ", " s ": " street ",
+        }
+        s_low = s.lower()
+        for k, v in abbr.items():
+            s_low = s_low.replace(k, v)
+        # Title case, but keep numbers/codes
+        try:
+            s = ' '.join([w.capitalize() if not w.isupper() and not w.isdigit() else w for w in s_low.split()])
+        except Exception:
+            s = s_low
+        return s
+
+
+    # Error log file
+    error_log_path = "geocoding_errors.log"
+    def log_error(msg):
+        with open(error_log_path, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now().isoformat()} | {msg}\n")
+
+    # Address validation helper
+    def is_valid_address(addr: str) -> bool:
+        if not addr or len(addr) < 5:
+            return False
+        # Add more rules as needed (e.g., must contain a number, street, etc.)
+        return True
+
     latitudes = []
     longitudes = []
 
     for i, row in df.iterrows():
-        address = row.get(address_col) or ""
-        if not address:
+        raw_address = row.get(address_col) or ""
+        address = normalize_address(raw_address)
+
+        if not is_valid_address(address):
             latitudes.append(None)
             longitudes.append(None)
+            log_error(f"Row {i+1}: Invalid address '{raw_address}' after normalization ('{address}')")
             continue
 
-        lat, lng = geocode_address(address)
+        # Try geocoding with retry logic
+        max_retries = 2
+        lat = lng = None
+        for attempt in range(max_retries + 1):
+            lat, lng = geocode_address(address)
+            if lat is not None and lng is not None:
+                break
+            time.sleep(0.5)
+        if lat is None or lng is None and "," not in address:
+            # Try appending the city or depot hint if available in DataFrame
+            city_guess = None
+            for col in ("City", "city", "Town"):
+                if col in row and pd.notna(row[col]):
+                    city_guess = row[col]
+                    break
+            if city_guess:
+                for attempt in range(max_retries + 1):
+                    lat, lng = geocode_address(f"{address}, {city_guess}")
+                    if lat is not None and lng is not None:
+                        break
+                    time.sleep(0.5)
+        # Final fallback: try raw un-normalized address once more
+        if lat is None or lng is None:
+            for attempt in range(max_retries + 1):
+                lat, lng = geocode_address(str(raw_address))
+                if lat is not None and lng is not None:
+                    break
+                time.sleep(0.5)
+
         latitudes.append(lat)
         longitudes.append(lng)
 
-        # Optional: show progress
-        print(f"📍 {i+1}/{len(df)} - {address} → ({lat}, {lng})")
+        if lat is None or lng is None:
+            log_error(f"Row {i+1}: Failed to geocode '{raw_address}' (normalized: '{address}')")
 
-        # Safety delay to respect free-tier limits
+        # Optional: show progress
+        print(f"\U0001f4cd {i+1}/{len(df)} - {address}  ({lat}, {lng})")
+
+        # Respect rate limits
         time.sleep(0.5)
 
     df['Latitude'] = latitudes

@@ -154,7 +154,7 @@ class Order(Base):
     
     id = Column(Integer, primary_key=True, index=True)
     order_id = Column(String(50), unique=True, index=True)
-    # barcode = Column(String(100), unique=True, index=True)  # ADD THIS LINE
+    barcode = Column(String(100), unique=True, index=True, nullable=True)  # Barcode for package scanning
 
     customer_name = Column(String(100))
     customer_address = Column(String)
@@ -194,3 +194,15 @@ def create_tables():
     os.makedirs("data", exist_ok=True)
     Base.metadata.create_all(bind=engine)
     print("✅ Database tables created successfully!")
+
+# --- Barcode Scan Audit Log ---
+class BarcodeScanLog(Base):
+    __tablename__ = "barcode_scan_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    driver_id = Column(String(20), index=True)
+    driver_name = Column(String(100))
+    barcode = Column(String(100), index=True)
+    order_id = Column(String(50), index=True)
+    scan_time = Column(DateTime, default=datetime.utcnow)
+    success = Column(Boolean, default=False)
+    message = Column(String(255))
